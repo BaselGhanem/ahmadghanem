@@ -1,0 +1,18 @@
+# Ahmad Ghanem | إدارة الشغل
+Arabic RTL responsive PWA for a small oil trading and transport business. No build step; GitHub Pages root on main. The public repository contains source code only, never live business data.
+
+## Activation
+1. Firebase project `ahmadghanem-78a4b`: keep Spark, enable Google Authentication, add `baselghanem.github.io` to authorized domains, create Firestore in production mode.
+2. Deploy `firestore.rules` with Firebase CLI (or Firebase Console). Use privileged console/Admin SDK to create `access/registry` with exactly two fields: `primary` (string containing owner email) and `roles` (map whose literal key is the same verified Google email and value is `owner`). No public setup or permissive rules. Do not seed real data in GitHub.
+3. Optionally leave `business/state` absent; first valid operation creates it. Do not manually modify balances after activation.
+4. Enable GitHub Pages: Settings → Pages → Deploy from a branch → main → / (root). Open the published URL in a browser. Test demo first; demo is isolated and resets on reload.
+5. Sign in with the authorized account, create master data, add second owner from settings when known. Five authorized application accounts including owners. Unauthorized Google accounts may be authenticated by Firebase but cannot read/write application data.
+6. Test with Firebase Emulator or a separate test project before live financial use. Test direct Firestore access for anonymous/unregistered/view accounts; concurrent sales; offline queue replay; duplicate operation IDs; return/cancellation; account cap; owner protection; PDF print; mobile installation. Do not create fake financial entries in the live project.
+
+## Design and constraints
+- Integer fils, integer kilograms internally; manual per-ton cost at sale; purchase by ton or by barrel (actual total weight). Positive customer balance = owed to business, positive supplier balance = owed to supplier. Negative bank balances are permitted. Checks count as immediately settled in the selected account. Opening stock via quantity adjustment; initial cash/bank balances zero.
+- Immutable operations with a state aggregate updated atomically in Firestore transactions. Reverse transaction instead of delete; changes to master data recorded as new ledger entries. Reversals use the date entered and do not rewrite earlier report periods.
+- Offline movements saved locally in IndexedDB and validated again on reconnection. Master data requires internet. Pending movements are not final. Only use trusted devices, one tab per device for pending queue; cached data/queued movements reside on device. First login needs internet. Role revocation cannot invalidate data already cached offline.
+- Rules enforce Google verified email, membership, read-only vs write vs owner, five seats, immutable operation documents, and state/operation linkage. They do NOT implement the entire financial engine on the server; trusted writer accounts can bypass client business validation via a modified client. Test and review before use. The state aggregate is constrained by Firestore's 1 MiB document limit and the ledger listener reads all operations; monitor usage and migrate to partitioned state if growth warrants. No Cloud Functions or paid services.
+- PDF uses native browser printing / Save as PDF; sharing via WhatsApp is manual after saving. PWA installation depends on browser support; iOS uses Add to Home Screen.
+- Firebase project activation, rules emulator test, browser and device end-to-end tests are still required.
