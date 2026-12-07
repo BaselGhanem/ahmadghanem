@@ -16,6 +16,18 @@ service cloud.firestore {
    && getAfter(/databases/$(database)/documents/operations/$(d.lastId)).data.actor == request.auth.token.email
    && !exists(/databases/$(database)/documents/operations/$(d.lastId));
   }
+  function teamEntry(roles, team, i) {
+   let keys = roles.keys();
+   return keys.size() <= i || (roles[keys[i]] == 'owner'
+     ? !team.keys().hasAny([keys[i]])
+     : team.get(keys[i], 'none') == roles[keys[i]]);
+  }
+  function validTeam(roles, team) {
+   return team is map && team.keys().hasOnly(roles.keys())
+    && team.values().hasOnly(['full','view'])
+    && teamEntry(roles, team, 0) && teamEntry(roles, team, 1)
+    && teamEntry(roles, team, 2) && teamEntry(roles, team, 3) && teamEntry(roles, team, 4);
+  }
   match /access/registry {
    allow get: if owner();
    allow list, create, delete: if false;
@@ -25,7 +37,20 @@ service cloud.firestore {
     && request.resource.data.roles is map
     && request.resource.data.roles.values().hasOnly(['owner','full','view'])
     && request.resource.data.roles.size() >= 1 && request.resource.data.roles.size() <= 5
-    && request.resource.data.roles.get(resource.data.primary,'none') == 'owner';
+    && request.resource.data.roles.get(resource.data.primary,'none') == 'owner'
+    && validTeam(request.resource.data.roles, getAfter(/databases/$(database)/documents/access/team).data.roles);
+  }
+  match /access/team {
+   allow get: if owner() || (writer() && role() == 'full'
+    && request.auth.token.email == resource.data.viewer
+    && resource.data.keys().hasOnly(['viewer','roles'])
+    && validTeam(registry().roles, resource.data.roles));
+   allow update: if owner()
+    && request.resource.data.keys().hasOnly(['viewer','roles'])
+    && request.resource.data.keys().hasAll(['viewer','roles'])
+    && request.resource.data.viewer == resource.data.viewer
+    && validTeam(getAfter(/databases/$(database)/documents/access/registry).data.roles, request.resource.data.roles);
+   allow list, create, delete: if false;
   }
   // These roles can check membership without reading the private directory.
   match /access/check-full { allow get: if google() && role() == 'full'; }

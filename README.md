@@ -22,4 +22,6 @@ Arabic RTL responsive PWA for a small oil trading and transport business. No bui
 - From the repository root with Node.js 22+ and Java 21+: `npm install --prefix tests`, then `tests/node_modules/.bin/firebase emulators:exec --only firestore --project demo-ahmadghanem "node tests/firestore.test.mjs"`. The suite refuses to run without the local emulator environment and uses only synthetic accounts. Test production sign-in separately without posting financial data.
 - Leave this as a controlled pilot for trusted writers. Firestore authorizes writers and keeps movements atomic, but does not independently recompute balances and stock for arbitrary requests from an authorized writer.
 
-The user directory is readable only by owners. Full Access and View check their own role without retrieving any other account’s email or settings.
+The complete account registry is readable only by owners. `access/team` is a read-only directory for the explicitly authorized Full Access account; it contains only non-owner roles and is synchronized with the registry whenever an owner changes roles. Never seed owner emails into the team projection.
+
+Customers and suppliers have separate pages. In a sale or purchase, the inline option creates a new party in the same transaction as the movement; failed movements do not leave partial party records.

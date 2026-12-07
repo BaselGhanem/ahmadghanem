@@ -26,7 +26,16 @@ const method=()=>req([`cash`,`bank`,`cheque`].includes(d.method),`اختار ط�
 const pay=(k,id,n,p)=>{req(p<=n,`الدفعة أكبر من قيمة العملية`);if(p){method();b(`bank`,d.bank,k===`customer`?p:-p)}b(k,id,n-p)};
 req(/^\d{4}-\d{2}-\d{2}$/.test(draft.date)&&!isNaN(Date.parse(draft.date))&&new Date(draft.date).toISOString().slice(0,10)===draft.date,`حدد تاريخ صحيح`);
 if(type===`master`){const {kind,id}=d;req(Object.hasOwn(s.masters,kind)&&/^[a-zA-Z0-9-]{1,80}$/.test(id),`تعريف غير صحيح`);const old=s.masters[kind][id];req(val(d.name)&&val(d.name).length<=100,`اكتب الاسم`);const record={name:val(d.name),phone:val(d.phone).slice(0,80),notes:val(d.notes).slice(0,500),driver:val(d.driver),license:val(d.license),insurance:val(d.insurance)};if(kind===`truck`&&record.driver)master(`driver`,record.driver);s.masters[kind][id]=record;if(!old&&[`customer`,`supplier`].includes(kind))b(kind,id,num(d.opening||0,false));}
-else if(type===`sale`||type===`purchase`){const {q,p,total}=pricedMovement(type,d),paid=zero(d.paid);if(type===`sale`){req(d.cost!==``&&d.cost!=null,`دخل تكلفة الطن`);st(d.truck,d.item,-q);pay(`customer`,d.party,total,paid);e.sales=total;e.cost=roundedRatio(q,zero(d.cost),1000);d.costTotal=e.cost}else{st(d.truck,d.item,q);pay(`supplier`,d.party,total,paid);e.purchases=total}Object.assign(d,{total,quantityKg:q,paidFils:paid,priceFils:p})}
+else if(type===`sale`||type===`purchase`){if(d.newParty!==undefined){
+ const kind=type===`sale`?`customer`:`supplier`,id=`party-${draft.id}`;
+ const name=typeof d.newParty?.name===`string`?val(d.newParty.name):``,phone=val(d.newParty?.phone).slice(0,80);
+ req(!d.party&&/^[a-zA-Z0-9-]{1,80}$/.test(id)&&name&&name.length<=100,`اكتب اسم ${masterNames[kind]} صحيح`);
+ const canonical=x=>x.normalize(`NFKC`).trim().replace(/\s+/g,` `).toLocaleLowerCase();
+ req(!Object.values(s.masters[kind]).some(r=>canonical(r.name)===canonical(name)),`الاسم موجود. اختاره من القائمة بدل ما تضيفه مرة ثانية`);
+ s.masters[kind][id]={name,phone,notes:``,driver:``,license:``,insurance:``};
+ d.party=id;delete d.newParty;
+}
+const {q,p,total}=pricedMovement(type,d),paid=zero(d.paid);if(type===`sale`){req(d.cost!==``&&d.cost!=null,`دخل تكلفة الطن`);st(d.truck,d.item,-q);pay(`customer`,d.party,total,paid);e.sales=total;e.cost=roundedRatio(q,zero(d.cost),1000);d.costTotal=e.cost}else{st(d.truck,d.item,q);pay(`supplier`,d.party,total,paid);e.purchases=total}Object.assign(d,{total,quantityKg:q,paidFils:paid,priceFils:p})}
 else if(type===`receipt`||type===`payment`){method();const n=amt(),k=type===`receipt`?`customer`:`supplier`;b(k,d.party,-n);b(`bank`,d.bank,type===`receipt`?n:-n)}
 else if([`expense`,`maintenance`,`salary`,`advance`].includes(type)){const n=amt();b(`bank`,d.bank,-n);if(type===`maintenance`||d.truck)master(`truck`,d.truck);if(type===`salary`||type===`advance`)master(`driver`,d.driver);if(type===`advance`)b(`driver`,d.driver,n);else{e.expense=n;if(type===`salary`){const o=zero(d.offset);req(o<=(s.balances[`driver:${d.driver}`]||0),`خصم السلفة أكبر من المتبقي`);b(`driver`,d.driver,-o);e.expense+=o}}}
 else if(type===`transport`){const n=amt();master(`truck`,d.truck);pay(`customer`,d.party,n,zero(d.paid));e.transport=n}

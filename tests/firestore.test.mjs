@@ -12,12 +12,21 @@ const roles={[owner]:'owner',[full]:'full',[view]:'view'};
 const client=(email,verified=true,provider='google.com')=>env.authenticatedContext(email,{email,email_verified:verified,firebase:{sign_in_provider:provider,identities:{}}}).firestore();
 const o=client(owner),f=client(full),v=client(view),g=client(guest),u=client(owner,false),p=client(owner,true,'password'),anon=env.unauthenticatedContext().firestore();
 const registry=d=>doc(d,'access/registry'), state=d=>doc(d,'business/state'), op=(d,id)=>doc(d,'operations',id);
+const team=d=>doc(d,'access/team');
+const nonOwners=roles=>Object.fromEntries(Object.entries(roles).filter(([,role])=>role!=='owner'));
+const seed=async()=>env.withSecurityRulesDisabled(async c=>{
+ const d=c.firestore();
+ await setDoc(registry(d),{primary:owner,roles});
+ await setDoc(team(d),{viewer:full,roles:nonOwners(roles)});
+});
+const changeRoles=(d,next,override)=>{const b=writeBatch(d);b.update(registry(d),{roles:next});b.update(team(d),{roles:override??nonOwners(next)});return b.commit();};
+
 const entry=(actor,id)=>({id,type:'master',date:'2026-12-07',data:{},actor,created:'2026-12-07T00:00:00.000Z',effects:{}});
 const snapshot=(rev,lastId,stock={})=>({masters:{},balances:{},stock,returns:{},voids:{},rev,lastId});
 const add=(d,actor,id,rev)=>{const batch=writeBatch(d);batch.set(op(d,id),entry(actor,id));batch.set(state(d),snapshot(rev,id));return batch.commit();};
 try {
  await env.clearFirestore();
- await env.withSecurityRulesDisabled(async c=>setDoc(registry(c.firestore()),{primary:owner,roles}));
+ await seed();
  assert.equal((await assertSucceeds(getDoc(registry(o)))).data().roles[owner],'owner');
  const check=(d,role)=>doc(d,'access','check-'+role);
  for(const d of [f,v]) await assertFails(getDoc(registry(d)));
@@ -32,6 +41,12 @@ try {
   if(next!=='owner')assert(!a.roles&&!a.primary);
  }
  await assert.rejects(()=>getAccess(g)(guest),/مش مضاف/);
+ assert.deepEqual((await assertSucceeds(getDoc(team(f)))).data(),{viewer:full,roles:nonOwners(roles)});
+ await assertFails(getDoc(team(v)));await assertFails(getDoc(team(g)));await assertFails(getDoc(team(anon)));
+ await assertFails(updateDoc(team(f),{roles:{[full]:'full'}}));
+ await assertFails(updateDoc(team(o),{viewer:view}));
+ await assertFails(changeRoles(o,roles,{...nonOwners(roles),[owner]:'view'}));
+
 
  await assertSucceeds(add(o,owner,'root',1)); await assertSucceeds(add(f,full,'second',2));
  for (const d of [o,f,v]) {assert.equal((await assertSucceeds(getDoc(state(d)))).data().rev,2);assert.equal((await assertSucceeds(getDocs(collection(d,'operations')))).size,2);}
@@ -41,18 +56,20 @@ try {
  await assertFails(add(v,view,'view-denied',3));
  for(const d of [f,v]) await assertFails(updateDoc(registry(d),{roles}));
  const five={...roles,'one@example.test':'view','two@example.test':'owner'};
- await assertSucceeds(updateDoc(registry(o),{roles:five}));
- await assertFails(updateDoc(registry(o),{roles:{...five,'six@example.test':'view'}}));
- await assertFails(updateDoc(registry(o),{roles:{...five,[owner]:'view'}}));
+ await assertSucceeds(changeRoles(o,five));
+ assert.equal((await getDoc(team(f))).data().roles['two@example.test'],undefined);
+ await assertFails(updateDoc(registry(o),{roles:{...five,[view]:'full'}}));
+ await assertFails(changeRoles(o,{...five,'six@example.test':'view'}));
+ await assertFails(changeRoles(o,{...five,[owner]:'view'}));
  await assertFails(updateDoc(registry(o),{primary:full}));
- await assertFails(updateDoc(registry(o),{roles:{...five,[view]:'admin'}}));
+ await assertFails(changeRoles(o,{...five,[view]:'admin'}));
  await assertFails(setDoc(op(f,'unpaired'),entry(full,'unpaired')));
  await assertFails(setDoc(state(f),snapshot(3,'unpaired')));
  await assertFails(add(f,full,'second',3));
  await assertFails(deleteDoc(op(o,'root')));
  await assertFails(deleteDoc(state(o)));
  await env.clearFirestore();
- await env.withSecurityRulesDisabled(async c=>setDoc(registry(c.firestore()),{primary:owner,roles}));
+ await seed();
  const fb={doc,runTransaction,getDocFromServer};
  const commitFor=d=>new Function('refs','fb','db','empty','apply',commitSource+';return commit')(
   ()=>({state:state(d),ledger:collection(d,'operations')}),fb,d,empty,apply
@@ -101,6 +118,17 @@ try {
  assert.deepEqual(errors,[]);
  assert.equal(localStore.get(queueKey).length,0);
  assert.equal((await getDocFromServer(state(o))).data().balances['bank:cash'],14000);
+ const buying=draft(full,'new-supplier','purchase',{truck:'truck',item:'oil',quantity:1,price:20,newParty:{name:'New supplier'}});
+ const selling=draft(owner,'new-customer','sale',{truck:'truck',item:'oil',quantity:.2,price:100,cost:50,newParty:{name:'New customer',phone:'0791234567'}});
+ await cf(buying);await co(selling);
+ const withParties=(await getDocFromServer(state(o))).data();
+ assert.equal(withParties.masters.supplier['party-new-supplier'].name,'New supplier');
+ assert.equal(withParties.masters.customer['party-new-customer'].phone,'0791234567');
+ assert.equal((await getDocFromServer(op(o,'new-customer'))).data().data.party,'party-new-customer');
+ await assert.rejects(co(draft(owner,'bad-stock','sale',{...selling.data,quantity:999,newParty:{name:'Should not save'}})),/ما في زيت كفاية/);
+ await assert.rejects(co(draft(owner,'duplicate-name','sale',{...selling.data,newParty:{name:' new   customer '}})),/الاسم موجود/);
+ assert.equal((await getDocFromServer(state(o))).data().masters.customer['party-bad-stock'],undefined);
 
- console.log('PASS: private user registry, isolated role checks, literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay');
+
+ console.log('PASS: private user registry, isolated role checks, literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay, atomic inline parties');
 } finally {await env.cleanup();}

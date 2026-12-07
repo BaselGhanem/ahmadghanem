@@ -5,3 +5,11 @@
 
 .login-install{display:block;margin:8px auto 0}
 @media(display-mode:standalone){#install,[data-install]{display:none!important}}
+
+.directory-tools{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.directory-tools input{min-width:0;width:clamp(135px,22vw,238px)}
+.new-party{grid-column:1/-1;min-inline-size:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0;padding:10px 14px 13px;border:1px solid var(--line);border-radius:14px;background:var(--soft)}
+.new-party legend{padding:0 5px;color:var(--ink);font-weight:800}
+.new-party p{grid-column:1/-1;font-size:12px}
+@media(max-width:680px){#mobileNav .nav-btn{min-width:0;min-height:44px}}
+@media(max-width:360px){#mobileNav .nav-btn{font-size:9px;padding-inline:1px}.new-party{grid-template-columns:1fr}}
