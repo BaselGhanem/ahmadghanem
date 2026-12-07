@@ -97,7 +97,7 @@ try {
  assert.equal(pricedMovement('sale',{quantity:'0.005',price:'10.100'}).total,51);
  // Exercise the app's actual outbox code against the emulator after an SDK
  // disconnect. The local store is a deterministic IndexedDB stand-in.
- const queueSource=app.slice(app.indexOf('async function flush('),app.indexOf('async function editQueue('));
+ const queueSource=app.slice(app.indexOf('async function flush('),app.indexOf('// A prerequisite must be confirmed'));
  const localStore=new Map(),online={onLine:false},errors=[];
  const outbox=new Function('commit','apply','state','navigator','local','showError',`
   let busy=false,submitting=false,demo=false,user={email:${JSON.stringify(owner)}},ops=[],pending=[],
@@ -130,5 +130,30 @@ try {
  assert.equal((await getDocFromServer(state(o))).data().masters.customer['party-bad-stock'],undefined);
 
 
- console.log('PASS: private user registry, isolated role checks, literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay, atomic inline parties');
+ // Guided definitions use the real transaction, but never submit the paused movement.
+ const guidedSource=app.slice(app.indexOf('async function saveGuidedMaster('),app.indexOf('async function editQueue('));
+ const createGuided=new Function('commit','fb','refs','state','navigator','user','context',`
+   let ops=[],pending=[],busy=false,submitting=false,demo=false,sessionEpoch=1;
+   const canWrite=()=>context.allowed, sessionActive=(epoch,email)=>epoch===sessionEpoch&&email===user.email;
+   const cache=async()=>{}, flush=async()=>{};
+   ${guidedSource}
+   return saveGuidedMaster;
+ `);
+ const connection={onLine:false}, permissions={allowed:true};
+ const beforeGuided=(await getDocFromServer(state(f))).data();
+ const guided=createGuided(cf,fb,()=>({state:state(f)}),beforeGuided,connection,{email:full},permissions);
+ const newDriver=draft(full,'guided-driver','master',{kind:'driver',id:'driver-guided',name:'Guide driver'});
+ await assert.rejects(guided(newDriver),/بده إنترنت/);
+ assert.equal((await getDocFromServer(op(f,'guided-driver'))).exists(),false);
+ connection.onLine=true;
+ await guided(newDriver);
+ await guided(newDriver);
+ const afterGuided=(await getDocFromServer(state(f))).data();
+ assert.equal(afterGuided.rev,beforeGuided.rev+1);
+ assert.equal(afterGuided.masters.driver['driver-guided'].name,'Guide driver');
+ assert.equal((await getDocFromServer(op(f,'guided-driver'))).data().type,'master');
+ permissions.allowed=false;
+ await assert.rejects(guided(newDriver),/ما عندك صلاحية/);
+
+ console.log('PASS: private user registry, isolated role checks, literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay, atomic inline parties, guided definition writes and retries');
 } finally {await env.cleanup();}
