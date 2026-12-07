@@ -1,5 +1,45 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#099999"><meta name="apple-mobile-web-app-capable" content="yes"><title>Ahmad Ghanem | إدارة الشغل</title><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css?v=4"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"><link rel="apple-touch-icon" href="./icon-192.png"></head><body>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#099999"><meta name="apple-mobile-web-app-capable" content="yes"><title>Ahmad Ghanem | إدارة الشغل</title><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css?v=4"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"><link rel="apple-touch-icon" href="./icon-192.png"><style>
+#ag-install{display:none}
+html[data-ag-mobile-browser] body{margin:0;background:#091614;color:#effbf8}
+html[data-ag-mobile-browser] body > :not(#ag-install){display:none!important}
+html[data-ag-mobile-browser] #ag-install{display:grid}
+</style>
+<script>!function(n,w,d){
+  var ua=n.userAgent||"", touch=n.maxTouchPoints||0, mt=w.matchMedia.bind(w);
+  var apple=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/i.test(ua)&&touch>1);
+  var android=/Android/i.test(ua)||n.userAgentData?.platform==="Android";
+  var handheld=/Mobile|Windows Phone/i.test(ua)||n.userAgentData?.mobile===true;
+  var androidDesktop=/Linux/i.test(ua)&&touch>0&&mt("(any-pointer: coarse)").matches&&Math.min(w.screen.width,w.screen.height)<=720;
+  var installed=n.standalone===true||mt("(display-mode: standalone)").matches;
+  if(!installed&&(apple||android||handheld||androidDesktop)){
+    d.documentElement.dataset.agMobileBrowser=apple?"ios":"other";
+    w.addEventListener("beforeinstallprompt",function(e){e.preventDefault();w.agMobilePrompt=e});
+  }
+}(navigator,window,document);</script>
+<script src="./entry.js?v=5" defer></script>
+<link rel="stylesheet" href="./install.css?v=5">
+</head><body>
+<section id="ag-install" dir="rtl" aria-labelledby="ag-install-title">
+  <div class="ag-install-splash" aria-hidden="true">
+    <img src="./icon.svg" alt="" width="58" height="58">
+    <span class="ag-splash-track"><i></i></span>
+  </div>
+  <div class="ag-install-inner">
+    <div class="ag-install-kicker"><i></i><span lang="en" dir="ltr">AHMAD GHANEM</span></div>
+    <div class="ag-install-art" aria-hidden="true">
+      <span class="ag-orbit ag-orbit-1"></span><span class="ag-orbit ag-orbit-2"></span>
+      <div class="ag-install-tile"><img src="./icon.svg" alt="" width="76" height="76"></div>
+      <span class="ag-orbit-dot"></span>
+    </div>
+    <h1 id="ag-install-title">إدارة شغلك<br><span>من موبايلك.</span></h1>
+    <button id="ag-install-button" type="button" aria-controls="ag-install-guide" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M5 16v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      تنزيل التطبيق
+    </button>
+    <p id="ag-install-guide" hidden role="status" aria-live="polite"></p>
+  </div>
+</section>
 <section id="login" class="login"><div class="login-card"><div class="logo">AG</div><small>AHMAD GHANEM · BUSINESS</small><h1>كل شغلك<br>بمكان واحد.</h1><p>بيع، اشتري، تابع مصاريك وسياراتك.<br>بكل بساطة.</p><button id="signIn" class="primary google"><b>G</b> ادخل بحساب Google</button><p id="loginMessage" role="alert"></p><button id="demo" class="ghost">جرب التصميم ببيانات تجريبية</button><button type="button" class="ghost login-install" data-install="1">↓ نزّل التطبيق</button></div><div class="login-art"><div class="art-orbit"></div><div class="art-card"><small>نظرة على شغلك</small><h2>خليك بالصورة.</h2><div class="art-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span>كل حركة بتفرق.</span></div></div></section>
 <div id="app" hidden><aside><div class="brand"><div class="logo">AG</div><div><b>Ahmad Ghanem</b><small>إدارة الشغل</small></div></div><nav id="nav"></nav><div class="side-bottom"><button id="theme" class="ghost">◐ غير المظهر</button><button id="install" hidden class="ghost">↓ نزّل التطبيق</button><button id="logout" class="ghost">↪ تسجيل خروج</button></div></aside><main><header><div><div class="eyebrow">AHMAD GHANEM / إدارة الشغل</div><h1 id="heading"></h1><p id="subtitle"></p></div><div class="head-actions"><button id="sync" class="pill">● متصل</button><div id="avatar" class="avatar">AG</div></div></header><div id="banner" hidden></div><section id="content"></section></main><nav id="mobileNav"></nav></div>
-<dialog id="modal"><form id="editor"><div class="dialog-head"><div><small>AHMAD GHANEM</small><h2 id="modalTitle"></h2></div><button type="button" id="closeModal" class="icon-btn" aria-label="إغلاق">×</button></div><div id="fields"></div><p id="formError" role="alert"></p><div class="dialog-foot"><button type="button" id="cancelModal" class="ghost">رجوع</button><button type="submit" id="save" class="primary">احفظ الحركة</button></div></form></dialog><div id="toast" role="status"></div><script type="module" src="./app.js?v=4"></script></body></html>
+<dialog id="modal"><form id="editor"><div class="dialog-head"><div><small>AHMAD GHANEM</small><h2 id="modalTitle"></h2></div><button type="button" id="closeModal" class="icon-btn" aria-label="إغلاق">×</button></div><div id="fields"></div><p id="formError" role="alert"></p><div class="dialog-foot"><button type="button" id="cancelModal" class="ghost">رجوع</button><button type="submit" id="save" class="primary">احفظ الحركة</button></div></form></dialog><div id="toast" role="status"></div><script type="module">if(!document.documentElement.hasAttribute("data-ag-mobile-browser")) import("./app.js?v=4");</script></body></html>
