@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function google() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+  function registry() { return get(/databases/$(database)/documents/access/registry).data; }
+  function role() { return registry().roles.get(request.auth.token.email, 'none'); }
+  function reader() { return google() && role() in ['owner','full','view']; }
+  function writer() { return google() && role() in ['owner','full']; }
+  function owner() { return google() && role() == 'owner'; }
+  function validState() {
+   let d = request.resource.data;
+   return d.keys().hasOnly(['masters','balances','stock','returns','voids','rev','lastId'])
+   && d.keys().hasAll(['masters','balances','stock','returns','voids','rev','lastId'])
+   && d.masters is map && d.balances is map && d.stock is map && d.returns is map && d.voids is map
+   && d.rev is int && d.lastId is string && d.lastId.size() > 0
+   && getAfter(/databases/$(database)/documents/operations/$(d.lastId)).data.actor == request.auth.token.email
+   && !exists(/databases/$(database)/documents/operations/$(d.lastId));
+  }
+  match /access/registry {
+   allow get: if google() && resource.data.roles.get(request.auth.token.email,'none') in ['owner','full','view'];
+   allow list, create, delete: if false;
+   allow update: if owner()
+    && request.resource.data.keys().hasOnly(['primary','roles'])
+    && request.resource.data.primary == resource.data.primary
+    && request.resource.data.roles is map
+    && request.resource.data.roles.size() >= 1 && request.resource.data.roles.size() <= 5
+    && request.resource.data.roles.get(resource.data.primary,'none') == 'owner';
+  }
+  match /business/state {
+   allow get: if reader();
+   allow create: if writer() && validState() && request.resource.data.rev == 1;
+   allow update: if writer() && validState() && request.resource.data.rev == resource.data.rev + 1;
+   allow delete, list: if false;
+  }
+  match /operations/{id} {
+   allow read: if reader();
+   allow create: if writer()
+    && request.resource.data.keys().hasOnly(['id','type','date','data','actor','created','effects'])
+    && request.resource.data.keys().hasAll(['id','type','date','data','actor','created','effects'])
+    && request.resource.data.id == id
+    && request.resource.data.actor == request.auth.token.email
+    && request.resource.data.type in ['sale','purchase','receipt','payment','expense','maintenance','transport','salary','advance','transfer','capital','drawing','adjustMoney','adjustStock','return','reverse','master']
+    && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    && request.resource.data.created is string && request.resource.data.data is map && request.resource.data.effects is map
+    && getAfter(/databases/$(database)/documents/business/state).data.lastId == id;
+   allow update, delete: if false;
+  }
+  match /{document=**} { allow read, write: if false; }
+ }
+}
