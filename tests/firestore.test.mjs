@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {doc,getDoc,getDocFromServer,setDoc,updateDoc,deleteDoc,writeBatch,collection,getDocs,runTransaction,disableNetwork,enableNetwork} from 'firebase/firestore';
+import {apply,empty,pricedMovement} from '../core.js';
+const app=await readFile(new URL('../app.js',import.meta.url),'utf8');
+const commitSource=app.slice(app.indexOf('async function commit('),app.indexOf('async function flush('));
+if(!process.env.FIRESTORE_EMULATOR_HOST) throw Error("Start this test with the local Firestore Emulator.");
+const env=await initializeTestEnvironment({projectId:'demo-ahmadghanem',firestore:{rules:await readFile(new URL('../firestore.rules',import.meta.url),'utf8')}});
+const owner='owner@example.test', full='full@example.test', view='view@example.test', guest='guest@example.test';
+const roles={[owner]:'owner',[full]:'full',[view]:'view'};
+const client=(email,verified=true,provider='google.com')=>env.authenticatedContext(email,{email,email_verified:verified,firebase:{sign_in_provider:provider,identities:{}}}).firestore();
+const o=client(owner),f=client(full),v=client(view),g=client(guest),u=client(owner,false),p=client(owner,true,'password'),anon=env.unauthenticatedContext().firestore();
+const registry=d=>doc(d,'access/registry'), state=d=>doc(d,'business/state'), op=(d,id)=>doc(d,'operations',id);
+const entry=(actor,id)=>({id,type:'master',date:'2026-12-07',data:{},actor,created:'2026-12-07T00:00:00.000Z',effects:{}});
+const snapshot=(rev,lastId,stock={})=>({masters:{},balances:{},stock,returns:{},voids:{},rev,lastId});
+const add=(d,actor,id,rev)=>{const batch=writeBatch(d);batch.set(op(d,id),entry(actor,id));batch.set(state(d),snapshot(rev,id));return batch.commit();};
+try {
+ await env.clearFirestore();
+ await env.withSecurityRulesDisabled(async c=>setDoc(registry(c.firestore()),{primary:owner,roles}));
+ for (const d of [o,f,v]) assert.equal((await assertSucceeds(getDoc(registry(d)))).data().roles[owner],'owner');
+ await assertSucceeds(add(o,owner,'root',1)); await assertSucceeds(add(f,full,'second',2));
+ for (const d of [o,f,v]) {assert.equal((await assertSucceeds(getDoc(state(d)))).data().rev,2);assert.equal((await assertSucceeds(getDocs(collection(d,'operations')))).size,2);}
+ for(const [d,email] of [[g,guest],[u,owner],[p,owner],[anon,guest]]) {
+  await assertFails(getDoc(registry(d)));await assertFails(getDoc(state(d)));await assertFails(getDocs(collection(d,'operations')));await assertFails(add(d,email,'denied',3));
+ }
+ await assertFails(add(v,view,'view-denied',3));
+ for(const d of [f,v]) await assertFails(updateDoc(registry(d),{roles}));
+ const five={...roles,'one@example.test':'view','two@example.test':'owner'};
+ await assertSucceeds(updateDoc(registry(o),{roles:five}));
+ await assertFails(updateDoc(registry(o),{roles:{...five,'six@example.test':'view'}}));
+ await assertFails(updateDoc(registry(o),{roles:{...five,[owner]:'view'}}));
+ await assertFails(updateDoc(registry(o),{primary:full}));
+ await assertFails(updateDoc(registry(o),{roles:{...five,[view]:'admin'}}));
+ await assertFails(setDoc(op(f,'unpaired'),entry(full,'unpaired')));
+ await assertFails(setDoc(state(f),snapshot(3,'unpaired')));
+ await assertFails(add(f,full,'second',3));
+ await assertFails(deleteDoc(op(o,'root')));
+ await assertFails(deleteDoc(state(o)));
+ await env.clearFirestore();
+ await env.withSecurityRulesDisabled(async c=>setDoc(registry(c.firestore()),{primary:owner,roles}));
+ const fb={doc,runTransaction,getDocFromServer};
+ const commitFor=d=>new Function('refs','fb','db','empty','apply',commitSource+';return commit')(
+  ()=>({state:state(d),ledger:collection(d,'operations')}),fb,d,empty,apply
+ );
+ const co=commitFor(o),cf=commitFor(f);
+ const draft=(actor,id,type,data)=>({id,type,data,actor,date:'2026-12-07',created:'2026-12-07T11:00:00.000Z'});
+ const base=draft(owner,'define','master',{});
+ for(const [kind,id] of [['customer','client'],['supplier','source'],['truck','truck'],['item','oil']]){
+  await co({...base,id:'define-'+kind,data:{kind,id,name:id}});
+ }
+ await co(draft(owner,'stock','purchase',{party:'source',truck:'truck',item:'oil',quantity:1,price:100}));
+ const sale={party:'client',truck:'truck',item:'oil',quantity:.6,price:200,cost:100};
+ const racing=await Promise.allSettled([co(draft(owner,'sale-o','sale',sale)),cf(draft(full,'sale-f','sale',sale))]);
+ assert.equal(racing.filter(x=>x.status==='fulfilled').length,1,JSON.stringify(racing));
+ assert.match(racing.find(x=>x.status==='rejected').reason.message,/ما في زيت كفاية/);
+ assert.equal((await getDocFromServer(state(o))).data().stock['truck:oil'],400);
+ // An independent contention case permits both valid writes.
+ const compete=await Promise.all([co(draft(owner,'c1','capital',{bank:'cash',amount:1})),cf(draft(full,'c2','capital',{bank:'cash',amount:2}))]);
+ assert.equal(compete.filter(Boolean).length,2);
+ assert.equal((await getDocFromServer(state(o))).data().balances['bank:cash'],3000);
+ const same=draft(owner,'same','capital',{bank:'cash',amount:7});
+ const replay=await Promise.all([co(same),co(same)]);
+ assert.equal(replay.filter(Boolean).length,1);
+ assert.equal((await getDocFromServer(state(o))).data().balances['bank:cash'],10000);
+ assert.equal(pricedMovement('sale',{quantity:'0.005',price:'10.100'}).total,51);
+ // Exercise the app's actual outbox code against the emulator after an SDK
+ // disconnect. The local store is a deterministic IndexedDB stand-in.
+ const queueSource=app.slice(app.indexOf('async function flush('),app.indexOf('async function editQueue('));
+ const localStore=new Map(),online={onLine:false},errors=[];
+ const outbox=new Function('commit','apply','state','navigator','local','showError',`
+  let busy=false,submitting=false,demo=false,user={email:${JSON.stringify(owner)}},ops=[],pending=[],
+      sessionEpoch=1;
+  const canWrite=()=>true,key=s=>'account:'+user.email+':'+s,
+   sessionActive=(epoch,email)=>epoch===sessionEpoch&&user?.email===email,
+   retryable=e=>!navigator.onLine||e.code==='unavailable',render=()=>{},toast=()=>{};
+  ${queueSource};return {submitDraft,flush};
+ `)(co,apply,(await getDocFromServer(state(o))).data(),online,async(k,v)=>localStore.set(k,structuredClone(v)),e=>errors.push(e));
+ const deferred=draft(owner,'offline','capital',{bank:'cash',amount:4});
+ await disableNetwork(o);
+ await outbox.submitDraft(deferred);await outbox.submitDraft(deferred);
+ const queueKey='account:'+owner+':queue';
+ assert.equal(localStore.get(queueKey).length,1);
+ assert.equal((await getDocFromServer(op(f,'offline'))).exists(),false);
+ await enableNetwork(o);online.onLine=true;
+ await outbox.flush();await outbox.flush();
+ assert.deepEqual(errors,[]);
+ assert.equal(localStore.get(queueKey).length,0);
+ assert.equal((await getDocFromServer(state(o))).data().balances['bank:cash'],14000);
+
+ console.log('PASS: literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay');
+} finally {await env.cleanup();}

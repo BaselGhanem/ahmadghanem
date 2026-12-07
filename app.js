@@ -1,4 +1,4 @@
-import {empty,money,names,masterNames,apply} from "./core.js";
+import {empty,money,names,masterNames,apply,pricedMovement} from "./core.js";
 (function application(){
 const $=id=>document.getElementById(id), esc=v=>String(v??``).replace(/[&<>"']/g,c=>({ "&":`&amp;`,"<":`&lt;`,">":`&gt;`,'"':`&quot;`,"'":`&#39;`}[c])), fmt=n=>((n||0)/1000).toLocaleString(`en-JO`,{minimumFractionDigits:3,maximumFractionDigits:3}), quantity=n=>((n||0)/1000).toLocaleString(`en-JO`,{maximumFractionDigits:3}), today=()=>{const parts=new Intl.DateTimeFormat(`en-CA`,{timeZone:`Asia/Amman`,year:`numeric`,month:`2-digit`,day:`2-digit`}).formatToParts(new Date());const get=t=>parts.find(p=>p.type===t).value;return get(`year`)+`-`+get(`month`)+`-`+get(`day`)}, uid=()=>crypto.randomUUID(), el=(t,cl)=>{const x=document.createElement(t);x.className=cl;return x};
 const nav=[ [`home`,`الرئيسية`,`M3 11 12 3l9 8v10H3z M9 21v-7h6v7`],[`sales`,`المبيعات والشراء`,`M3 5h18v14H3z M7 9h10 M7 15h6`],[`people`,`الزباين والموردين`,`M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4`],[`fleet`,`السيارات والسواقين`,`M2 6h13v12H2z M15 10h4l3 4v4h-7 M6 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M18 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4`],[`finance`,`المصاري والمصاريف`,`M3 6h18v14H3z M3 10h18 M15 15h3`],[`reports`,`التقارير`,`M4 20V9 M10 20V4 M16 20v-8 M22 20H2`],[`settings`,`الإعدادات`,`M12 3v3 M12 18v3 M3 12h3 M18 12h3 M5.6 5.6l2 2 M16.4 16.4l2 2 M5.6 18.4l2-2 M16.4 7.6l2-2 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8`]];
@@ -12,17 +12,124 @@ async function local(key,value){const x=await idb(),write=arguments.length>1;ret
 const key=s=>`account:${actor()}:${s}`;
 async function cache(){if(!demo&&user&&role)try{await local(key(`cache`),{state,ops,role})}catch(e){console.warn(e)}}
 function stop(){unsubs.forEach(f=>f());unsubs=[]}
-function reset(){stop();state=empty();ops=[];roles={};primary=``;role=``;pending=[];page=`home`;search=``}
+function reset(){++sessionEpoch;modalSpec=null;if($(`modal`).open)$(`modal`).close();stop();state=empty();ops=[];roles={};primary=``;role=``;pending=[];page=`home`;search=``}
 function loginView(msg=``){$(`app`).hidden=true;$(`login`).hidden=false;$(`loginMessage`).textContent=msg}
 function enter(){ $(`login`).hidden=true;$(`app`).hidden=false;$(`avatar`).textContent=demo?`AG`:(user?.displayName||`AG`).slice(0,2).toUpperCase();render()}
 const refs=()=>({registry:fb.doc(db,`access`,`registry`),state:fb.doc(db,`business`,`state`),ledger:fb.collection(db,`operations`)});
-function subscribe(){const r=refs();stop();unsubs.push(fb.onSnapshot(r.registry,s=>{const data=s.data();const next=data?.roles?.[actor()];if(![`owner`,`full`,`view`].includes(next)){reset();loginView(`حسابك مش مضاف للنظام. احكي مع صاحب النظام.`);return}role=next;roles=next===`owner`?data.roles:{};primary=data.primary||``;render()},e=>{if(e.code===`permission-denied`){reset();loginView(`ما عندك صلاحية.`)}else showError(e)}));
-unsubs.push(fb.onSnapshot(r.state,s=>{state=s.exists()?s.data():empty();connection=!s.metadata.fromCache;render();cache()},e=>showError(e)));
-unsubs.push(fb.onSnapshot(r.ledger,s=>{ops=s.docs.map(d=>d.data()).sort((a,b)=>b.date.localeCompare(a.date)||(b.created||``).localeCompare(a.created||``));render();cache()},e=>showError(e)))}
-async function start(u){reset();demo=false;user=u;if(!u){loginView();return}try{const r=refs(),snap=await fb.getDocFromServer(r.registry),a=snap.data();role=a?.roles?.[actor()];if(![`owner`,`full`,`view`].includes(role))throw Error(`حسابك مش مضاف للنظام`);roles=role===`owner`?a.roles:{};primary=a.primary;pending=await local(key(`queue`))||[];enter();subscribe();flush()}catch(e){if(!navigator.onLine){try{const saved=await local(key(`cache`));if(saved&&[`owner`,`full`,`view`].includes(saved.role)){state=saved.state;ops=saved.ops;role=saved.role;pending=await local(key(`queue`))||[];connection=false;enter();return}}catch{}}loginView(`ما قدرنا ندخلك: ${e.message}`)}}
-async function commit(d){const r=refs(),opRef=fb.doc(r.ledger,d.id);return fb.runTransaction(db,async tx=>{const existing=await tx.get(opRef);if(existing.exists())return;const s=await tx.get(r.state);const original=d.data.original?await tx.get(fb.doc(r.ledger,d.data.original)):null;const result=apply(s.exists()?s.data():empty(),d,original?.exists()?original.data():null);tx.set(r.state,result.state);tx.set(opRef,result.operation)})}
-async function flush(){if(busy||demo||!user||!canWrite()||!navigator.onLine||!pending.length)return;busy=true;try{while(pending.length&&navigator.onLine){const q=pending[0];try{await commit(q);pending.shift();await local(key(`queue`),pending);toast(`انحفظت الحركة على النظام`)}catch(e){if(!navigator.onLine||[`unavailable`,`deadline-exceeded`,`aborted`].includes(e.code))break;q.error=e.message;await local(key(`queue`),pending);break}}}finally{busy=false;render()}}
-async function submitDraft(d){if(!canWrite())throw Error(`صلاحيتك مشاهدة فقط`);if(demo){const r=apply(state,d,ops.find(o=>o.id===d.data.original));state=r.state;ops.unshift(r.operation);render();return}if(d.type===`master`&&!navigator.onLine)throw Error(`التعريفات بدها إنترنت`);if(navigator.onLine&&pending.length===0){try{await commit(d);return}catch(e){if(![`unavailable`,`deadline-exceeded`].includes(e.code)&&navigator.onLine)throw e}}let predicted=state;for(const q of pending){if(q.error)throw Error(`في حركة معلقة فيها مشكلة، عالجها أول`);predicted=apply(predicted,q,ops.find(o=>o.id===q.data.original)).state}apply(predicted,d,ops.find(o=>o.id===d.data.original));pending.push(d);try{await local(key(`queue`),pending)}catch(e){pending.pop();throw Error(`ما قدرنا نحفظ محليا، لا تسكر الصفحة قبل إعادة المحاولة`)}toast(`انحفظت عالجهاز، لسه ما ترحلت`);render();flush()}
+function subscribe(){const r=refs(),epoch=sessionEpoch,email=user?.email;stop();unsubs.push(fb.onSnapshot(r.registry,s=>{if(!sessionActive(epoch,email))return;const data=s.data();const next=data?.roles?.[actor()];if(![`owner`,`full`,`view`].includes(next)){reset();loginView(`حسابك مش مضاف للنظام. احكي مع صاحب النظام.`);return}role=next;roles=next===`owner`?data.roles:{};primary=data.primary||``;render()},e=>{if(!sessionActive(epoch,email))return;if(e.code===`permission-denied`){reset();loginView(`ما عندك صلاحية.`)}else showError(e)}));
+unsubs.push(fb.onSnapshot(r.state,s=>{if(!sessionActive(epoch,email))return;state=s.exists()?s.data():empty();connection=!s.metadata.fromCache;render();cache()},e=>showError(e)));
+unsubs.push(fb.onSnapshot(r.ledger,s=>{if(!sessionActive(epoch,email))return;ops=s.docs.map(d=>d.data()).sort((a,b)=>b.date.localeCompare(a.date)||(b.created||``).localeCompare(a.created||``));render();cache()},e=>showError(e)))}
+let sessionEpoch=0,submitting=false;
+const sessionActive=(epoch,email)=>epoch===sessionEpoch&&!demo&&!!email&&user?.email===email;
+const retryable=e=>!navigator.onLine||[`unavailable`,`deadline-exceeded`,`aborted`,`cancelled`,`unknown`,`internal`].includes(e?.code);
+async function start(u){
+ reset();demo=false;user=u;
+ if(!u){loginView();return}
+ const epoch=sessionEpoch,email=u.email,queueKey=key(`queue`),cacheKey=key(`cache`);
+ try{
+  const snap=await fb.getDocFromServer(refs().registry),a=snap.data(),next=a?.roles?.[email];
+  if(!sessionActive(epoch,email))return;
+  if(![`owner`,`full`,`view`].includes(next))throw Error(`حسابك مش مضاف للنظام`);
+  const queued=await local(queueKey)||[];
+  if(!sessionActive(epoch,email))return;
+  role=next;roles=role===`owner`?a.roles:{};primary=a.primary;pending=queued;
+  enter();subscribe();void flush();
+ }catch(e){
+  if(!sessionActive(epoch,email))return;
+  if(!navigator.onLine){try{
+   const [saved,queued]=await Promise.all([local(cacheKey),local(queueKey)]);
+   if(!sessionActive(epoch,email))return;
+   if(saved&&[`owner`,`full`,`view`].includes(saved.role)){
+    state=saved.state;ops=saved.ops;role=saved.role;pending=queued||[];connection=false;enter();return;
+   }
+  }catch{}}
+  if(sessionActive(epoch,email))loginView(`ما قدرنا ندخلك: ${e.message}`);
+ }
+}
+async function commit(d,active=()=>true){
+ const r=refs(),opRef=fb.doc(r.ledger,d.id);
+ for(let attempt=0;attempt<3;attempt++){
+  let seen=null;
+  try{return await fb.runTransaction(db,async tx=>{
+   if(!active())throw Error(`الجلسة تغيّرت`);
+   const existing=await tx.get(opRef);if(existing.exists())return null;
+   const snap=await tx.get(r.state),prior=snap.exists()?snap.data():empty();
+   seen=prior.rev;
+   const original=d.data.original?await tx.get(fb.doc(r.ledger,d.data.original)):null;
+   if(!active())throw Error(`الجلسة تغيّرت`);
+   const result=apply(prior,d,original?.exists()?original.data():null);
+   tx.set(r.state,result.state);tx.set(opRef,result.operation);return result;
+  })}catch(error){
+   // A stale revision can be rejected by rules before the SDK sees a retryable conflict.
+   if(error.code!==`permission-denied`||seen===null||attempt===2||!active())throw error;
+   const latest=await fb.getDocFromServer(r.state);
+   if(!active()||!latest.exists()||latest.data().rev<=seen)throw error;
+  }
+ }
+}
+async function flush(){
+ if(busy||submitting||demo||!user||!canWrite()||!navigator.onLine||!pending.length||pending[0].error)return;
+ const epoch=sessionEpoch,email=user.email,queueKey=key(`queue`),active=()=>sessionActive(epoch,email)&&canWrite();
+ busy=true;
+ try{
+  while(active()&&pending.length&&navigator.onLine){
+   const q=pending[0];if(q.error)break;
+   let committed;
+   try{committed=await commit(q,active)}catch(e){
+    if(!active()||retryable(e))break;
+    const next=[{...q,error:e.message||`تعذر ترحيل الحركة`},...pending.slice(1)];
+    try{await local(queueKey,next)}catch(storageError){if(active())showError(storageError);break}
+    if(active())pending=next;
+    break;
+   }
+   if(!active())break;
+   if(committed){
+    if(committed.state.rev>state.rev)state=committed.state;
+    if(!ops.some(o=>o.id===q.id))ops=[committed.operation,...ops];
+   }
+   const next=pending.slice(1);
+   try{await local(queueKey,next)}catch(e){if(active())showError(e);break}
+   if(!active())break;
+   pending=next;
+   toast(`انحفظت الحركة على النظام`);
+  }
+ }finally{
+  busy=false;
+  if(sessionActive(epoch,email))render();else void flush();
+ }
+}
+async function submitDraft(d){
+ if(!canWrite())throw Error(`صلاحيتك مشاهدة فقط`);
+ if(demo){const r=apply(state,d,ops.find(o=>o.id===d.data.original));state=r.state;ops.unshift(r.operation);render();return true}
+ if(d.type===`master`&&!navigator.onLine)throw Error(`التعريفات بدها إنترنت`);
+ if(busy||submitting)throw Error(`استنى شوي لغاية ما تخلص المزامنة`);
+ const epoch=sessionEpoch,email=user?.email,queueKey=key(`queue`);
+ if(!email||d.actor!==email)throw Error(`الجلسة تغيّرت. افتح الحركة من جديد`);
+ submitting=true;
+ try{
+  let predicted=state;
+  for(const q of pending){
+   if(q.id===d.id)return false;
+   if(ops.some(o=>o.id===q.id))continue;
+   if(q.error)throw Error(`في حركة معلقة فيها مشكلة، عالجها أول`);
+   predicted=apply(predicted,q,ops.find(o=>o.id===q.data.original)).state;
+  }
+  apply(predicted,d,ops.find(o=>o.id===d.data.original));
+  const next=[...pending,d];
+  try{await local(queueKey,next)}catch{throw Error(`ما قدرنا نحفظ محليا، لا تسكر الصفحة قبل إعادة المحاولة`)}
+  if(sessionActive(epoch,email)){pending=next;render()}
+  return false;
+ }finally{submitting=false;void flush()}
+}
+async function editQueue(index,discard){
+ if(busy||submitting||!user||demo||!canWrite()||!Number.isInteger(index)||!pending[index])return;
+ const epoch=sessionEpoch,email=user.email,queueKey=key(`queue`);
+ const next=pending.map(q=>({...q}));
+ if(discard)next.splice(index,1);else delete next[index].error;
+ submitting=true;
+ try{await local(queueKey,next);if(sessionActive(epoch,email)){pending=next;render()}}
+ finally{submitting=false;void flush()}
+}
 function action(label,type,data={},p=nav[1][2]){if(!canWrite())return ``;return `<button class="action" data-op="${esc(type)}" data-data="${esc(JSON.stringify(data))}">${icon(p)}<span>${esc(label)}</span></button>`}
 const metric=(label,v,detail=``)=>`<div class="card metric"><i class="indicator"></i><small>${esc(label)}</small><strong>${esc(v)}</strong><small>${esc(detail)}</small></div>`;
 const panel=(title,body,extra=``)=>`<div class="panel"><div class="section-head"><h2>${esc(title)}</h2>${extra}</div>${body}</div>`;
@@ -66,8 +173,35 @@ else if(type===`return`)fs=[field(`quantity`,`قديش رجع زيت بالطن�
 else if(type===`reverse`)fs=[notes(true)];else throw Error(`نوع الحركة مش معروف`);
 return {type,title,initial,fields:[field(`date`,`التاريخ`,`date`,[],true,today()),...fs]}}
 function openEditor(type,data={}){if(!canWrite())return toast(`صلاحيتك مشاهدة فقط`);modalSpec=spec(type,data);$(`modalTitle`).textContent=modalSpec.title;$(`formError`).textContent=``;$(`save`).hidden=false;$(`fields`).innerHTML=`<div class="form-grid">${modalSpec.fields.map(f=>{const value=modalSpec.initial[f.key]??f.def,req=f.required?`required`:``;let input=f.type===`select`?`<select name="${f.key}" ${req}><option value="">اختار...</option>${f.opts.map(([v,l])=>`<option value="${esc(v)}" ${String(value)===String(v)?`selected`:``}>${esc(l)}</option>`).join(``)}</select>`:f.type===`textarea`?`<textarea name="${f.key}" maxlength="500" rows="2" ${req}>${esc(value)}</textarea>`:`<input name="${f.key}" type="${f.type===`integer`?`number`:f.type}" ${f.type===`number`?`step="0.001"`:f.type===`integer`?`step="1" min="1"`:``} value="${esc(value)}" ${req} maxlength="100">`;return `<label class="${f.type===`textarea`?`wide`:``}">${esc(f.label)}${input}</label>`}).join(``)}</div><div id="estimate" class="muted"></div>`;$(`modal`).showModal();updateEstimate()}
-function updateEstimate(){if(!modalSpec)return;const f=$(`editor`).elements,box=$(`estimate`);if(!box)return;if([`sale`,`purchase`].includes(modalSpec.type)){const barrel=f.unit?.value===`barrel`,q=Number((barrel?f.barrels:f.quantity)?.value||0),p=Number(f.price?.value||0),paid=Number(f.paid?.value||0);box.textContent=`قيمة الحركة: ${fmt(money(q*p))} د.أ | المتبقي: ${fmt(money(q*p-paid))} د.أ`;if(f.barrels){f.barrels.closest(`label`).hidden=!barrel;f.barrels.required=barrel;f.price.closest(`label`).firstChild.textContent=barrel?`سعر البرميل`:`سعر الطن`}}}
-async function saveForm(e){e.preventDefault();if(!modalSpec)return;const f=new FormData($(`editor`)),d=Object.fromEntries(f.entries()),date=d.date;delete d.date;Object.assign(d,{...Object.fromEntries(Object.entries(modalSpec.initial).filter(([k])=>[`kind`,`id`,`original`].includes(k)))});$(`save`).disabled=true;$(`formError`).textContent=``;try{await submitDraft({id:uid(),type:modalSpec.type,date,data:d,actor:actor(),created:new Date().toISOString()});$(`modal`).close();toast(pending.length?`انحفظت عالجهاز`: `تمام، انحفظت الحركة`);render()}catch(e){$(`formError`).textContent=e.message}finally{$(`save`).disabled=false}}
+function updateEstimate(){
+ if(!modalSpec)return;
+ const f=$(`editor`).elements,box=$(`estimate`),type=modalSpec.type;
+ if(!box||![`sale`,`purchase`].includes(type))return;
+ const unit=f.unit?.value,barrel=unit===`barrel`;
+ if(f.barrels){f.barrels.closest(`label`).hidden=!barrel;f.barrels.required=barrel;f.price.closest(`label`).firstChild.textContent=barrel?`سعر البرميل`:`سعر الطن`}
+ try{
+  const {total}=pricedMovement(type,{unit,barrels:f.barrels?.value,quantity:f.quantity.value,price:f.price.value});
+  const paid=money(f.paid?.value||0);
+  box.textContent=`قيمة الحركة: ${fmt(total)} د.أ | المتبقي: ${fmt(total-paid)} د.أ`;
+ }catch{box.textContent=``}
+}
+async function saveForm(e){
+ e.preventDefault();
+ if(!modalSpec||$(`save`).disabled)return;
+ const form=modalSpec,epoch=sessionEpoch;
+ const data=Object.fromEntries(new FormData($(`editor`)).entries()),date=data.date;delete data.date;
+ Object.assign(data,Object.fromEntries(Object.entries(form.initial).filter(([k])=>[`kind`,`id`,`original`].includes(k))));
+ form.opId||=uid();
+ const current=()=>epoch===sessionEpoch&&form===modalSpec;
+ $(`save`).disabled=true;$(`formError`).textContent=``;
+ try{
+  const saved=await submitDraft({id:form.opId,type:form.type,date,data,actor:actor(),created:new Date().toISOString()});
+  if(!current())return;
+  $(`modal`).close();
+  toast(saved?`تمام، انحفظت الحركة`:`انحفظت عالجهاز، بانتظار المزامنة`);render();
+ }catch(error){if(current())$(`formError`).textContent=error.message}
+ finally{$(`save`).disabled=false}
+}
 function details(title,html){modalSpec=null;$(`modalTitle`).textContent=title;$(`fields`).innerHTML=html;$(`formError`).textContent=``;$(`save`).hidden=true;$(`modal`).showModal()}
 function detailOp(id){const o=ops.find(x=>x.id===id);if(!o)return;const labels={party:`الحساب`,truck:`السيارة`,item:`الصنف`,driver:`السواق`,bank:`الحساب المالي`,to:`الحساب المستلم`,quantity:`الكمية بالطن`,price:`سعر الطن`,cost:`تكلفة الطن`,amount:`المبلغ`,paid:`المدفوع`,notes:`ملاحظات`,cheque:`رقم الشيك`,unit:`الوحدة`,barrels:`عدد البراميل`,offset:`خصم السلفة`,category:`التصنيف`,method:`طريقة الدفع`};const lookup={party:d=>name(`customer`,d)!==`—`?name(`customer`,d):name(`supplier`,d),truck:d=>name(`truck`,d),item:d=>name(`item`,d),driver:d=>name(`driver`,d),bank:d=>name(`bank`,d),to:d=>name(`bank`,d),method:d=>({cash:`كاش`,bank:`تحويل`,cheque:`شيك`}[d]||d),unit:d=>d===`barrel`?`برميل`:`طن`};details(opName(o),row(`التاريخ`,o.date,``)+row(`سجلها`,o.actor,``)+Object.entries(o.data).filter(([k,v])=>labels[k]&&v!==``).map(([k,v])=>row(labels[k],String(lookup[k]?lookup[k](v):v),``)).join(``)+row(`المبلغ`,moneyText(opAmount(o)),``))}
 function detailMaster(k,id){const v=state.masters[k]?.[id];if(!v)return;const list=ops.filter(o=>Object.hasOwn(o.effects?.balances||{},`${k}:${id}`)||o.data[k]===id||o.data.party===id);let html=row(masterNames[k],v.name,``)+(v.phone?row(`التلفون`,v.phone,``):``)+(v.notes?row(`ملاحظات`,v.notes,``):``);if([`customer`,`supplier`,`driver`,`bank`].includes(k))html+=row(`الرصيد`,moneyText(bal(k,id)),button(`كشف PDF`,`data-statement="${k}:${esc(id)}"`));if(k===`truck`)html+=row(`السواق`,name(`driver`,v.driver),``)+row(`الترخيص`,v.license||`—`,``)+row(`التأمين`,v.insurance||`—`,``)+stockFor(id).map(([key,n])=>row(name(`item`,key.split(`:`)[1]),quantityText(n),``)).join(``);html+=`<h3>كل الحركات</h3>`+table(list);details(v.name,html)}
@@ -79,10 +213,10 @@ function reportPrint(){const l=monthOps();printDoc(`تقرير الشغل ${peri
 async function changeRole(email,r){if(!isOwner())return;email=email.trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error(`اكتب إيميل صحيح`);if(email===primary)throw Error(`ما بتقدر تعدل المالك الرئيسي`);const update=old=>{const next={...old};if(r)next[email]=r;else delete next[email];if(Object.keys(next).length>5)throw Error(`الحد 5 حسابات`);return next};if(demo){roles=update(roles);render();return}await fb.runTransaction(db,async tx=>{const ref=refs().registry,s=await tx.get(ref),data=s.data();tx.update(ref,{roles:update(data.roles)})});toast(`تمام، تعدلت الصلاحيات`)}
 function toggleTheme(){document.body.classList.toggle(`dark`);localStorage.setItem(`ag-theme`,document.body.classList.contains(`dark`)?`dark`:`light`)}
 async function install(){if(installEvent){await installEvent.prompt();installEvent=null;$(`install`).hidden=true}else toast(`من قائمة المتصفح اختار إضافة للشاشة الرئيسية أو تثبيت التطبيق`)}
-async function logout(){if(pending.length&&!confirm(`في حركات معلقة عالجهاز. متأكد بدك تطلع؟`))return;if(!demo&&user){try{await local(key(`cache`),undefined)}catch{}await authApi.signOut(auth)}reset();demo=false;user=null;loginView()}
+async function logout(){if(busy||submitting)return toast(`استنى شوي لغاية ما تخلص المزامنة`);if(pending.length&&!confirm(`في حركات معلقة عالجهاز. متأكد بدك تطلع؟`))return;if(!demo&&user){try{await local(key(`cache`),undefined)}catch{}await authApi.signOut(auth)}reset();demo=false;user=null;loginView()}
 function demoStart(){reset();demo=true;role=`owner`;primary=`demo@example.com`;roles={[primary]:`owner`};let i=0;const run=(type,data)=>{const r=apply(state,{id:`demo-${++i}`,date:today(),type,data,created:new Date().toISOString(),actor:`demo`});state=r.state;ops.unshift(r.operation)};for(const [kind,id,n] of [[`customer`,`c1`,`شركة النور`],[`customer`,`c2`,`مصنع الشرق`],[`supplier`,`s1`,`مورد الزيت`],[`item`,`oil`,`زيت محروق`],[`driver`,`d1`,`أبو محمد`],[`bank`,`b1`,`البنك`]])run(`master`,{kind,id,name:n,opening:kind===`customer`?800:0});run(`master`,{kind:`truck`,id:`t1`,name:`مرسيدس`,driver:`d1`});run(`master`,{kind:`truck`,id:`t2`,name:`فولفو`});run(`capital`,{bank:`b1`,amount:10500});run(`capital`,{bank:`cash`,amount:2350});run(`purchase`,{party:`s1`,truck:`t1`,item:`oil`,quantity:10,price:100,paid:0});run(`purchase`,{party:`s1`,truck:`t2`,item:`oil`,quantity:3.2,price:100,paid:0});run(`sale`,{party:`c1`,truck:`t1`,item:`oil`,quantity:2.5,price:200,cost:100,paid:0});enter()}
 let authApi;
-async function init(){document.body.classList.toggle(`dark`,localStorage.getItem(`ag-theme`)===`dark`);$(`demo`).onclick=demoStart;$(`theme`).onclick=toggleTheme;$(`install`).onclick=install;$(`logout`).onclick=logout;$(`sync`).onclick=()=>{if(!demo&&user&&navigator.onLine){subscribe();flush()}else toast(demo?`هاي نسخة تجريبية`:`تأكد من الإنترنت`)};$(`closeModal`).onclick=$(`cancelModal`).onclick=()=>$(`modal`).close();$(`editor`).onsubmit=saveForm;$(`editor`).oninput=updateEstimate;window.addEventListener(`beforeinstallprompt`,e=>{e.preventDefault();installEvent=e;$(`install`).hidden=false});window.addEventListener(`online`,()=>{connection=true;if(user&&!demo){subscribe();flush()}render()});window.addEventListener(`offline`,()=>{connection=false;render()});document.addEventListener(`click`,async e=>{const b=e.target.closest(`button[data-page],button[data-op],button[data-tab],button[data-fleet],button[data-detail],button[data-master],button[data-print],button[data-report],button[data-statement],button[data-theme],button[data-install],button[data-logout],button[data-remove],button[data-add-user],button[data-discard],button[data-retry]`);if(!b)return;const d=b.dataset;try{if(d.page){page=d.page;search=``;render();window.scrollTo({top:0,behavior:`smooth`})}else if(d.op){if($(`modal`).open)$(`modal`).close();openEditor(d.op,JSON.parse(d.data||`{}`))}else if(d.tab){tab=d.tab;search=``;render()}else if(d.fleet){fleetTab=d.fleet;search=``;render()}else if(d.detail){if($(`modal`).open)$(`modal`).close();detailOp(d.detail)}else if(d.master){detailMaster(...d.master.split(`:`))}else if(d.print)invoice(d.print);else if(d.report)reportPrint();else if(d.statement)statement(...d.statement.split(`:`));else if(d.theme)toggleTheme();else if(d.install)install();else if(d.logout)logout();else if(d.remove&&confirm(`متأكد بدك تشيل الحساب؟`))await changeRole(d.remove,null);else if(d.addUser)await changeRole($(`newEmail`).value,$(`newRole`).value);else if(d.discard!==undefined&&!busy&&confirm(`متأكد بدك تحذف المسودة من الجهاز؟`)){pending.splice(Number(d.discard),1);await local(key(`queue`),pending);render()}else if(d.retry!==undefined&&!busy){delete pending[Number(d.retry)].error;await local(key(`queue`),pending);flush()}}catch(e){showError(e)}});document.addEventListener(`change`,async e=>{try{if(e.target.dataset.roleEmail)await changeRole(e.target.dataset.roleEmail,e.target.value);if(e.target.id===`fromDate`||e.target.id===`toDate`){periodStart=$(`fromDate`).value;periodEnd=$(`toDate`).value;if(periodStart>periodEnd)toast(`تاريخ البداية لازم يكون قبل النهاية`);render()}}catch(e){showError(e);render()}});document.addEventListener(`input`,e=>{if(e.target.id===`searchBox`){search=e.target.value;const pos=e.target.selectionStart;render();$(`searchBox`)?.focus();$(`searchBox`)?.setSelectionRange(pos,pos)}});if(`serviceWorker` in navigator)navigator.serviceWorker.register(`./sw.js`).catch(console.warn);
+async function init(){document.body.classList.toggle(`dark`,localStorage.getItem(`ag-theme`)===`dark`);$(`demo`).onclick=demoStart;$(`theme`).onclick=toggleTheme;$(`install`).onclick=install;$(`logout`).onclick=logout;$(`sync`).onclick=()=>{if(!demo&&user&&navigator.onLine){subscribe();flush()}else toast(demo?`هاي نسخة تجريبية`:`تأكد من الإنترنت`)};$(`closeModal`).onclick=$(`cancelModal`).onclick=()=>$(`modal`).close();$(`editor`).onsubmit=saveForm;$(`editor`).oninput=updateEstimate;window.addEventListener(`beforeinstallprompt`,e=>{e.preventDefault();installEvent=e;$(`install`).hidden=false});window.addEventListener(`online`,()=>{connection=true;if(user&&!demo){subscribe();flush()}render()});window.addEventListener(`offline`,()=>{connection=false;render()});document.addEventListener(`click`,async e=>{const b=e.target.closest(`button[data-page],button[data-op],button[data-tab],button[data-fleet],button[data-detail],button[data-master],button[data-print],button[data-report],button[data-statement],button[data-theme],button[data-install],button[data-logout],button[data-remove],button[data-add-user],button[data-discard],button[data-retry]`);if(!b)return;const d=b.dataset;try{if(d.page){page=d.page;search=``;render();window.scrollTo({top:0,behavior:`smooth`})}else if(d.op){if($(`modal`).open)$(`modal`).close();openEditor(d.op,JSON.parse(d.data||`{}`))}else if(d.tab){tab=d.tab;search=``;render()}else if(d.fleet){fleetTab=d.fleet;search=``;render()}else if(d.detail){if($(`modal`).open)$(`modal`).close();detailOp(d.detail)}else if(d.master){detailMaster(...d.master.split(`:`))}else if(d.print)invoice(d.print);else if(d.report)reportPrint();else if(d.statement)statement(...d.statement.split(`:`));else if(d.theme)toggleTheme();else if(d.install)install();else if(d.logout)logout();else if(d.remove&&confirm(`متأكد بدك تشيل الحساب؟`))await changeRole(d.remove,null);else if(d.addUser)await changeRole($(`newEmail`).value,$(`newRole`).value);else if(d.discard!==undefined&&!busy&&!submitting&&confirm(`متأكد بدك تحذف المسودة من الجهاز؟`))await editQueue(Number(d.discard),true);else if(d.retry!==undefined)await editQueue(Number(d.retry),false)}catch(e){showError(e)}});document.addEventListener(`change`,async e=>{try{if(e.target.dataset.roleEmail)await changeRole(e.target.dataset.roleEmail,e.target.value);if(e.target.id===`fromDate`||e.target.id===`toDate`){periodStart=$(`fromDate`).value;periodEnd=$(`toDate`).value;if(periodStart>periodEnd)toast(`تاريخ البداية لازم يكون قبل النهاية`);render()}}catch(e){showError(e);render()}});document.addEventListener(`input`,e=>{if(e.target.id===`searchBox`){search=e.target.value;const pos=e.target.selectionStart;render();$(`searchBox`)?.focus();$(`searchBox`)?.setSelectionRange(pos,pos)}});if(`serviceWorker` in navigator)navigator.serviceWorker.register(`./sw.js`).catch(console.warn);
 try{const base=`https://www.gstatic.com/firebasejs/11.10.0/`;const [appApi,a,f]=await Promise.all([import(base+`firebase-app.js`),import(base+`firebase-auth.js`),import(base+`firebase-firestore.js`)]);authApi=a;fb=f;const app=appApi.initializeApp({apiKey:`AIzaSyDIxFAh9FDrBZ4v7W4rJxSQGImW26VkKA4`,authDomain:`ahmadghanem-78a4b.firebaseapp.com`,projectId:`ahmadghanem-78a4b`,storageBucket:`ahmadghanem-78a4b.firebasestorage.app`,messagingSenderId:`661480776145`,appId:`1:661480776145:web:381c038b66fe305520c0f0`});auth=a.getAuth(app);db=f.getFirestore(app);$(`signIn`).onclick=async()=>{try{const provider=new a.GoogleAuthProvider();provider.setCustomParameters({prompt:`select_account`});await a.signInWithPopup(auth,provider)}catch(e){$(`loginMessage`).textContent=`ما قدرنا ندخلك: ${e.message}`}};a.onAuthStateChanged(auth,u=>{if(!demo)start(u)})}catch(e){$(`signIn`).disabled=true;$(`loginMessage`).textContent=`ربط Firebase مش جاهز، بتقدر تجرب التصميم.`;console.error(e)}}
 init();
 })();

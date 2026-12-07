@@ -23,6 +23,7 @@ service cloud.firestore {
     && request.resource.data.keys().hasOnly(['primary','roles'])
     && request.resource.data.primary == resource.data.primary
     && request.resource.data.roles is map
+    && request.resource.data.roles.values().hasOnly(['owner','full','view'])
     && request.resource.data.roles.size() >= 1 && request.resource.data.roles.size() <= 5
     && request.resource.data.roles.get(resource.data.primary,'none') == 'owner';
   }
