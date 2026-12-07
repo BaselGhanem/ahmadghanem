@@ -3,10 +3,12 @@ service cloud.firestore {
  match /databases/{database}/documents {
   function google() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.firebase.sign_in_provider == 'google.com'; }
   function registry() { return get(/databases/$(database)/documents/access/registry).data; }
-  function role() { return registry().roles.get(request.auth.token.email, 'none'); }
+  function teamPath() { return /databases/$(database)/documents/access/team; }
+  function ownerRole() { return registry().roles.get(request.auth.token.email, 'none') == 'owner'; }
+  function role() { return ownerRole() ? 'owner' : get(teamPath()).data.roles.get(request.auth.token.email, 'none'); }
   function reader() { return google() && role() in ['owner','full','view']; }
   function writer() { return google() && role() in ['owner','full']; }
-  function owner() { return google() && role() == 'owner'; }
+  function owner() { return google() && ownerRole(); }
   function validState() {
    let d = request.resource.data;
    return d.keys().hasOnly(['masters','balances','stock','returns','voids','rev','lastId'])
@@ -16,17 +18,20 @@ service cloud.firestore {
    && getAfter(/databases/$(database)/documents/operations/$(d.lastId)).data.actor == request.auth.token.email
    && !exists(/databases/$(database)/documents/operations/$(d.lastId));
   }
-  function teamEntry(roles, team, i) {
-   let keys = roles.keys();
-   return keys.size() <= i || (roles[keys[i]] == 'owner'
-     ? !team.keys().hasAny([keys[i]])
-     : team.get(keys[i], 'none') == roles[keys[i]]);
+  function validTeamEntry(privateRoles, team, index) {
+   let keys = team.keys();
+   return keys.size() <= index || (
+    privateRoles.get(keys[index], 'none') != 'owner'
+    && keys[index].matches('^[a-z0-9.!#$%&*+/=?^_`{|}~-]+@[a-z0-9.-]+[.][a-z0-9-]+$')
+   );
   }
-  function validTeam(roles, team) {
-   return team is map && team.keys().hasOnly(roles.keys())
-    && team.values().hasOnly(['full','view'])
-    && teamEntry(roles, team, 0) && teamEntry(roles, team, 1)
-    && teamEntry(roles, team, 2) && teamEntry(roles, team, 3) && teamEntry(roles, team, 4);
+  function validTeam(privateRoles, team) {
+   // Legacy private records can still contain mirrored non-owner roles.
+   let owners = privateRoles.values().removeAll(['view','full']).size();
+   return team is map && team.values().hasOnly(['full','view'])
+    && owners >= 1 && owners + team.size() <= 5
+    && validTeamEntry(privateRoles, team, 0) && validTeamEntry(privateRoles, team, 1)
+    && validTeamEntry(privateRoles, team, 2) && validTeamEntry(privateRoles, team, 3);
   }
   match /access/registry {
    allow get: if owner();
@@ -35,17 +40,14 @@ service cloud.firestore {
     && request.resource.data.keys().hasOnly(['primary','roles'])
     && request.resource.data.primary == resource.data.primary
     && request.resource.data.roles is map
-    && request.resource.data.roles.values().hasOnly(['owner','full','view'])
-    && request.resource.data.roles.size() >= 1 && request.resource.data.roles.size() <= 5
+    && request.resource.data.roles.values().hasOnly(['owner'])
     && request.resource.data.roles.get(resource.data.primary,'none') == 'owner'
-    && validTeam(request.resource.data.roles, getAfter(/databases/$(database)/documents/access/team).data.roles);
+    && validTeam(request.resource.data.roles, getAfter(teamPath()).data.roles);
   }
   match /access/team {
-   allow get: if owner() || (writer() && role() == 'full'
-    && request.auth.token.email == resource.data.viewer
-    && resource.data.keys().hasOnly(['viewer','roles'])
-    && validTeam(registry().roles, resource.data.roles));
-   allow update: if owner()
+   allow get: if owner() || (google() && role() == 'full');
+   allow update: if (owner() || (google() && role() == 'full'
+      && request.resource.data.roles.diff(resource.data.roles).affectedKeys().size() <= 1))
     && request.resource.data.keys().hasOnly(['viewer','roles'])
     && request.resource.data.keys().hasAll(['viewer','roles'])
     && request.resource.data.viewer == resource.data.viewer

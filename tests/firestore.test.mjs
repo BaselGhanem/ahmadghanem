@@ -19,7 +19,7 @@ const seed=async()=>env.withSecurityRulesDisabled(async c=>{
  await setDoc(registry(d),{primary:owner,roles});
  await setDoc(team(d),{viewer:full,roles:nonOwners(roles)});
 });
-const changeRoles=(d,next,override)=>{const b=writeBatch(d);b.update(registry(d),{roles:next});b.update(team(d),{roles:override??nonOwners(next)});return b.commit();};
+const changeRoles=(d,next,override)=>{const b=writeBatch(d);b.update(registry(d),{roles:Object.fromEntries(Object.entries(next).filter(([,role])=>role==='owner'))});b.update(team(d),{roles:override??nonOwners(next)});return b.commit();};
 
 const entry=(actor,id)=>({id,type:'master',date:'2026-12-07',data:{},actor,created:'2026-12-07T00:00:00.000Z',effects:{}});
 const snapshot=(rev,lastId,stock={})=>({masters:{},balances:{},stock,returns:{},voids:{},rev,lastId});
@@ -43,7 +43,53 @@ try {
  await assert.rejects(()=>getAccess(g)(guest),/مش مضاف/);
  assert.deepEqual((await assertSucceeds(getDoc(team(f)))).data(),{viewer:full,roles:nonOwners(roles)});
  await assertFails(getDoc(team(v)));await assertFails(getDoc(team(g)));await assertFails(getDoc(team(anon)));
- await assertFails(updateDoc(team(f),{roles:{[full]:'full'}}));
+ const other='other@example.test', newFull='more@example.test';
+ const newMember=client(other), more=client(newFull);
+ const initial=nonOwners(roles);
+ await assertSucceeds(updateDoc(team(f),{roles:{...initial,[other]:'view'}}));
+ assert.equal((await assertSucceeds(getDoc(check(newMember,'view')))).exists(),false);
+ await assertSucceeds(updateDoc(team(f),{roles:{...initial,[other]:'full'}}));
+ await assertSucceeds(getDoc(team(newMember)));
+ await assertFails(getDoc(registry(newMember)));
+ await assertSucceeds(updateDoc(team(newMember),{roles:{...initial,[other]:'full',[newFull]:'full'}}));
+ await assertFails(updateDoc(team(f),{roles:{...initial,[other]:'full',[newFull]:'full','six@example.test':'view'}}));
+ await assertFails(updateDoc(team(f),{roles:{...initial,[other]:'owner',[newFull]:'full'}}));
+ await assertFails(updateDoc(team(f),{roles:{[full]:'full',[other]:'full'}})); // two deletions
+ await assertSucceeds(updateDoc(team(more),{roles:{...initial,[newFull]:'full'}}));
+ await assertFails(getDoc(team(newMember)));await assertFails(getDoc(check(newMember,'full')));
+ await assertSucceeds(updateDoc(team(f),{roles:initial}));
+ await assertFails(getDoc(team(more)));
+ await assertFails(updateDoc(team(f),{roles:{...initial,[owner]:'view'}}));
+ await assertFails(updateDoc(team(f),{roles:{...initial,'broken-key':'view'}}));
+ await assertFails(updateDoc(team(f),{viewer:newFull}));
+ await assertFails(updateDoc(team(v),{roles:{...initial,[other]:'view'}}));
+ await assertFails(updateDoc(team(g),{roles:{...initial,[other]:'view'}}));
+ await assertFails(deleteDoc(team(f)));
+ const managerSrc=app.slice(app.indexOf('async function changeRole('),app.indexOf('function toggleTheme('));
+ const settingsSrc=app.slice(app.indexOf('const ownerEntries='),app.indexOf('function settings('));
+ const manager=(db,signed,role,primary='')=>new Function('db','refs','fb','user','role','primary','teamUsers','demo','isOwner','sessionEpoch','sessionActive','navigator','toast','start',settingsSrc+managerSrc+';return changeRole')(
+  db,()=>({team:team(db),registry:registry(db)}),{runTransaction},{email:signed},role,primary,{},false,()=>role==='owner',1,()=>true,{onLine:true},()=>{},()=>{}
+ );
+ const edit=manager(f,full,'full');
+ await edit(other,'view',true);await assert.rejects(()=>edit(other,'full',true),/مضاف من قبل/);
+ await edit(other,'full');await assertSucceeds(getDoc(team(newMember)));
+ await edit(other,null);await assertFails(getDoc(team(newMember)));
+ await assert.rejects(()=>edit(owner,'view',true),/راجع البريد/);
+ await assert.rejects(()=>edit(full,'owner'),/صلاحية صحيحة/);
+ const ownerEdit=manager(o,owner,'owner',owner);
+ await ownerEdit(other,'owner',true);
+ await assertSucceeds(getDoc(registry(newMember)));
+ assert.equal((await getDoc(team(f))).data().roles[other],undefined);
+ await ownerEdit(other,null);await assertFails(getDoc(registry(newMember)));
+ const renderDirectory=(role,registry,entry,primary='')=>new Function('role','roles','teamUsers','primary','demo','isOwner','panel','emptyHTML','row','esc','button',settingsSrc+';return accountSettings()')(
+  role,registry,entry,primary,false,()=>role==='owner',(a,b)=>a+b,x=>x,(a,b,c)=>a+b+c,x=>x,(a,b)=>a+b
+ );
+ const fullUI=renderDirectory('full',{[owner]:'owner'},initial);
+ assert(!fullUI.includes(owner)&&!fullUI.includes('Owner')&&!fullUI.includes('/ 5'));
+ assert(fullUI.includes(full)&&fullUI.includes(view)&&fullUI.includes('data-add-user')&&fullUI.includes('data-remove'));
+ assert(renderDirectory('owner',{[owner]:'owner'},initial,owner).includes(owner));
+ assert.equal(renderDirectory('view',{},null),'');
+
  await assertFails(updateDoc(team(o),{viewer:view}));
  await assertFails(changeRoles(o,roles,{...nonOwners(roles),[owner]:'view'}));
 
@@ -63,6 +109,10 @@ try {
  await assertFails(changeRoles(o,{...five,[owner]:'view'}));
  await assertFails(updateDoc(registry(o),{primary:full}));
  await assertFails(changeRoles(o,{...five,[view]:'admin'}));
+ await assertFails(updateDoc(team(f),{roles:{...nonOwners(five),'two@example.test':'view'}}));
+ await assertSucceeds(changeRoles(o,{...five,'two@example.test':'full'}));
+ await assertSucceeds(getDoc(team(client('two@example.test'))));
+ await assertFails(getDoc(registry(client('two@example.test'))));
  await assertFails(setDoc(op(f,'unpaired'),entry(full,'unpaired')));
  await assertFails(setDoc(state(f),snapshot(3,'unpaired')));
  await assertFails(add(f,full,'second',3));
