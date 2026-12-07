@@ -12,13 +12,43 @@ async function local(key,value){const x=await idb(),write=arguments.length>1;ret
 const key=s=>`account:${actor()}:${s}`;
 async function cache(){if(!demo&&user&&role)try{await local(key(`cache`),{state,ops,role})}catch(e){console.warn(e)}}
 function stop(){unsubs.forEach(f=>f());unsubs=[]}
-function reset(){++sessionEpoch;modalSpec=null;if($(`modal`).open)$(`modal`).close();stop();state=empty();ops=[];roles={};primary=``;role=``;pending=[];page=`home`;search=``}
+function reset(){++sessionEpoch;membershipRef=null;modalSpec=null;if($(`modal`).open)$(`modal`).close();stop();state=empty();ops=[];roles={};primary=``;role=``;pending=[];page=`home`;search=``}
 function loginView(msg=``){$(`app`).hidden=true;$(`login`).hidden=false;$(`loginMessage`).textContent=msg}
 function enter(){ $(`login`).hidden=true;$(`app`).hidden=false;$(`avatar`).textContent=demo?`AG`:(user?.displayName||`AG`).slice(0,2).toUpperCase();render()}
 const refs=()=>({registry:fb.doc(db,`access`,`registry`),state:fb.doc(db,`business`,`state`),ledger:fb.collection(db,`operations`)});
-function subscribe(){const r=refs(),epoch=sessionEpoch,email=user?.email;stop();unsubs.push(fb.onSnapshot(r.registry,s=>{if(!sessionActive(epoch,email))return;const data=s.data();const next=data?.roles?.[actor()];if(![`owner`,`full`,`view`].includes(next)){reset();loginView(`حسابك مش مضاف للنظام. احكي مع صاحب النظام.`);return}role=next;roles=next===`owner`?data.roles:{};primary=data.primary||``;render()},e=>{if(!sessionActive(epoch,email))return;if(e.code===`permission-denied`){reset();loginView(`ما عندك صلاحية.`)}else showError(e)}));
-unsubs.push(fb.onSnapshot(r.state,s=>{if(!sessionActive(epoch,email))return;state=s.exists()?s.data():empty();connection=!s.metadata.fromCache;render();cache()},e=>showError(e)));
-unsubs.push(fb.onSnapshot(r.ledger,s=>{if(!sessionActive(epoch,email))return;ops=s.docs.map(d=>d.data()).sort((a,b)=>b.date.localeCompare(a.date)||(b.created||``).localeCompare(a.created||``));render();cache()},e=>showError(e)))}
+let membershipRef=null;
+async function readMembership(email){
+ const registry=refs().registry;
+ try{
+  const snap=await fb.getDocFromServer(registry),data=snap.data(),next=data?.roles?.[email];
+  if(next===`owner`)return {next,roles:data.roles,primary:data.primary,ref:registry};
+  // Transitional compatibility with earlier rules during the Pages rollout.
+  if([`full`,`view`].includes(next))return {next,ref:registry};
+ }catch(e){if(e.code!==`permission-denied`)throw e}
+ for(const next of [`full`,`view`]){
+  const ref=fb.doc(db,`access`,`check-${next}`);
+  try{await fb.getDocFromServer(ref);return {next,ref}}
+  catch(e){if(e.code!==`permission-denied`)throw e}
+ }
+ throw Error(`حسابك مش مضاف للنظام`);
+}
+function subscribe(){
+ if(!membershipRef){if(user&&navigator.onLine)void start(user);return}
+ const r=refs(),epoch=sessionEpoch,email=user?.email;stop();
+ const active=()=>sessionActive(epoch,email),onError=e=>{
+  if(!active())return;
+  if(e.code===`permission-denied`&&navigator.onLine)void start(user);
+  else showError(e);
+ };
+ unsubs.push(fb.onSnapshot(membershipRef,s=>{
+  if(!active()||membershipRef.path!==r.registry.path)return;
+  const data=s.data(),next=data?.roles?.[email];
+  if(next!==role){if(!s.metadata.fromCache&&navigator.onLine)void start(user);return}
+  roles=next===`owner`?data.roles:{};primary=next===`owner`?data.primary||``:``;render();
+ },onError));
+ unsubs.push(fb.onSnapshot(r.state,s=>{if(!active())return;state=s.exists()?s.data():empty();connection=!s.metadata.fromCache;render();cache()},onError));
+ unsubs.push(fb.onSnapshot(r.ledger,s=>{if(!active())return;ops=s.docs.map(d=>d.data()).sort((a,b)=>b.date.localeCompare(a.date)||(b.created||``).localeCompare(a.created||``));render();cache()},onError));
+}
 let sessionEpoch=0,submitting=false;
 const sessionActive=(epoch,email)=>epoch===sessionEpoch&&!demo&&!!email&&user?.email===email;
 const retryable=e=>!navigator.onLine||[`unavailable`,`deadline-exceeded`,`aborted`,`cancelled`,`unknown`,`internal`].includes(e?.code);
@@ -27,12 +57,12 @@ async function start(u){
  if(!u){loginView();return}
  const epoch=sessionEpoch,email=u.email,queueKey=key(`queue`),cacheKey=key(`cache`);
  try{
-  const snap=await fb.getDocFromServer(refs().registry),a=snap.data(),next=a?.roles?.[email];
+  const a=await readMembership(email),next=a.next;
   if(!sessionActive(epoch,email))return;
   if(![`owner`,`full`,`view`].includes(next))throw Error(`حسابك مش مضاف للنظام`);
   const queued=await local(queueKey)||[];
   if(!sessionActive(epoch,email))return;
-  role=next;roles=role===`owner`?a.roles:{};primary=a.primary;pending=queued;
+  role=next;roles=a.roles||{};primary=a.primary||``;membershipRef=a.ref;pending=queued;
   enter();subscribe();void flush();
  }catch(e){
   if(!sessionActive(epoch,email))return;

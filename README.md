@@ -21,3 +21,5 @@ Arabic RTL responsive PWA for a small oil trading and transport business. No bui
 - The pending queue saves a stable movement ID before sending. Acknowledged movements are removed from local storage only after that storage change succeeds. Account changes do not move drafts between users. A concurrent conflict is retried only when the latest authorized state has actually advanced.
 - From the repository root with Node.js 22+ and Java 21+: `npm install --prefix tests`, then `tests/node_modules/.bin/firebase emulators:exec --only firestore --project demo-ahmadghanem "node tests/firestore.test.mjs"`. The suite refuses to run without the local emulator environment and uses only synthetic accounts. Test production sign-in separately without posting financial data.
 - Leave this as a controlled pilot for trusted writers. Firestore authorizes writers and keeps movements atomic, but does not independently recompute balances and stock for arbitrary requests from an authorized writer.
+
+The user directory is readable only by owners. Full Access and View check their own role without retrieving any other account’s email or settings.

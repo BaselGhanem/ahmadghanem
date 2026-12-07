@@ -18,7 +18,21 @@ const add=(d,actor,id,rev)=>{const batch=writeBatch(d);batch.set(op(d,id),entry(
 try {
  await env.clearFirestore();
  await env.withSecurityRulesDisabled(async c=>setDoc(registry(c.firestore()),{primary:owner,roles}));
- for (const d of [o,f,v]) assert.equal((await assertSucceeds(getDoc(registry(d)))).data().roles[owner],'owner');
+ assert.equal((await assertSucceeds(getDoc(registry(o)))).data().roles[owner],'owner');
+ const check=(d,role)=>doc(d,'access','check-'+role);
+ for(const d of [f,v]) await assertFails(getDoc(registry(d)));
+ assert.equal((await assertSucceeds(getDoc(check(f,'full')))).exists(),false);
+ assert.equal((await assertSucceeds(getDoc(check(v,'view')))).exists(),false);
+ for(const [d,which] of [[f,'view'],[v,'full'],[g,'full'],[g,'view'],[anon,'full'],[u,'view'],[p,'full']])await assertFails(getDoc(check(d,which)));
+ await assertFails(setDoc(check(o,'full'),{anything:1}));
+ const accessSource=app.slice(app.indexOf('async function readMembership('),app.indexOf('function subscribe('));
+ const getAccess=d=>new Function('refs','fb','db',accessSource+';return readMembership')(()=>({registry:registry(d)}),{doc,getDocFromServer},d);
+ for(const [d,email,next] of [[o,owner,'owner'],[f,full,'full'],[v,view,'view']]){
+  const a=await getAccess(d)(email);assert.equal(a.next,next);
+  if(next!=='owner')assert(!a.roles&&!a.primary);
+ }
+ await assert.rejects(()=>getAccess(g)(guest),/مش مضاف/);
+
  await assertSucceeds(add(o,owner,'root',1)); await assertSucceeds(add(f,full,'second',2));
  for (const d of [o,f,v]) {assert.equal((await assertSucceeds(getDoc(state(d)))).data().rev,2);assert.equal((await assertSucceeds(getDocs(collection(d,'operations')))).size,2);}
  for(const [d,email] of [[g,guest],[u,owner],[p,owner],[anon,guest]]) {
@@ -88,5 +102,5 @@ try {
  assert.equal(localStore.get(queueKey).length,0);
  assert.equal((await getDocFromServer(state(o))).data().balances['bank:cash'],14000);
 
- console.log('PASS: literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay');
+ console.log('PASS: private user registry, isolated role checks, literal email keys, Google roles, direct authorization, five seats, immutable primary, linked writes, duplicate and delete denial, transaction concurrency/idempotence, offline queue replay');
 } finally {await env.cleanup();}

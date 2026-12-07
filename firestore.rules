@@ -17,7 +17,7 @@ service cloud.firestore {
    && !exists(/databases/$(database)/documents/operations/$(d.lastId));
   }
   match /access/registry {
-   allow get: if google() && resource.data.roles.get(request.auth.token.email,'none') in ['owner','full','view'];
+   allow get: if owner();
    allow list, create, delete: if false;
    allow update: if owner()
     && request.resource.data.keys().hasOnly(['primary','roles'])
@@ -27,6 +27,9 @@ service cloud.firestore {
     && request.resource.data.roles.size() >= 1 && request.resource.data.roles.size() <= 5
     && request.resource.data.roles.get(resource.data.primary,'none') == 'owner';
   }
+  // These roles can check membership without reading the private directory.
+  match /access/check-full { allow get: if google() && role() == 'full'; }
+  match /access/check-view { allow get: if google() && role() == 'view'; }
   match /business/state {
    allow get: if reader();
    allow create: if writer() && validState() && request.resource.data.rev == 1;
